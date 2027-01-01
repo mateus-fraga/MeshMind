@@ -20,12 +20,18 @@ COMMERCIAL_SAFE_LICENSES = {
     "isc",
     "procedural-blender",
     "own-work",
+    "nvidia-open-model",
 }
 
 
 # With these, the asset can be sold as long as the author is named.
 CREDIT_LICENSES = {"cc-by-4.0", "cc-by-3.0"}
+# Free inside a game that is sold; the file alone may not be passed on.
+NO_RESALE_LICENSES = {"fab-standard", "mixamo"}
 LICENSE_ALIASES = {
+    "nvidia open model license": "nvidia-open-model",
+    "fab standard license": "fab-standard",
+    "fab standard": "fab-standard",
     "cc0": "cc0-1.0",
     "public domain": "cc0-1.0",
     "domínio público": "cc0-1.0",
@@ -78,7 +84,7 @@ class ProvenanceRecord:
 def is_commercial_safe(license_id: str, explicit_override: bool | None = None) -> bool:
     if explicit_override is not None:
         return bool(explicit_override)
-    return normalize_license(license_id) in COMMERCIAL_SAFE_LICENSES | CREDIT_LICENSES
+    return normalize_license(license_id) in COMMERCIAL_SAFE_LICENSES | CREDIT_LICENSES | NO_RESALE_LICENSES
 
 
 def build_provenance(

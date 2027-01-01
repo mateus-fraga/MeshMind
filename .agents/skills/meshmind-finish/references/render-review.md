@@ -2,7 +2,7 @@
 
 Open the picture. A file that exists proves nothing.
 
-**`culling_magenta`**: any magenta is a face turned inside out. Run `mesh_repair`; if it stays, the surface has a hole or a thickness of zero.
+**`culling_magenta`**: any magenta is a face turned inside out. Run `mesh_repair`; if it stays, the surface has a hole or a thickness of zero. On clothes and tufts of fur a little magenta is normal: inside a sleeve, a collar or a hem, and at the root of a tuft.
 
 **`normals`**: colors change smoothly over curves and sharply at hard edges. A stain in the middle of a flat face is bad shading: add a bevel or triangulate.
 

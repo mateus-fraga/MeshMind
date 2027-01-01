@@ -1,6 +1,6 @@
 ---
 name: meshmind-finish
-description: Takes a 3D mesh whose shape is settled to a game-ready file with Blender 5.x and the MeshMind MCP server, covering import, repair, decimation, UV, PBR and ORM bake, LODs, preview renders, GLB or FBX export and the Quality Gate. Use when a .blend, .glb, .fbx, .obj or .stl already exists and the user asks to fix, clean, reduce, unwrap, texture, bake, add LODs to, validate or re-export it for a game, when an exported asset fails the gate, or when meshmind-asset reaches the finishing stage. Not for creating a new object from an idea (meshmind-asset), changing proportions in a shape draft (meshmind-shape), Unity import settings, Mask Maps or lightmaps (meshmind-unity), bones and weights (meshmind-rig-check), 3D printing, renders or films.
+description: Takes a 3D mesh whose shape is settled to a game-ready file with Blender 5.x and the MeshMind MCP server, covering import, repair, decimation, UV, PBR and ORM bake, LODs and the distance where each comes in, preview renders, GLB or FBX export, the Quality Gate and a delivery folder with a document for whoever imports it. Use when a .blend, .glb, .fbx, .obj or .stl already exists and the user asks to fix, clean, reduce, unwrap, texture, bake, add LODs to, validate or re-export it for a game, when an exported asset fails the gate, or when meshmind-asset reaches the finishing stage. Not for creating a new object from an idea (meshmind-asset), changing proportions in a shape draft (meshmind-shape), Unity import settings, Mask Maps or lightmaps (meshmind-unity), bones and weights (meshmind-rig-check), 3D printing, renders or films.
 ---
 
 # Finishing in Blender
@@ -31,7 +31,7 @@ Every tool reads `blend_in` and writes `blend_out`. Pass both, with the same pat
 
 **Stop:** show the `lit` sheet to the user before exporting, unless they asked to go straight to the end.
 
-10. `meshmind:mesh_generate_lods` last. The levels copy the UVs and the material, so LODs made earlier cannot share the texture. Look at the farthest one with `meshmind:render_preview_views` and `lod: 2`: the outline has to hold. A pinched corner or a stained surface means the level went too far: generate again with a larger ratio.
+10. `meshmind:mesh_generate_lods` last. The levels copy the UVs and the material, so LODs made earlier cannot share the texture. Then `meshmind:lod_compare` with `camera_distances_m`, `camera_fov_deg` and `screen_height_px` from the model sheet: it finds the size on the screen where each level comes in without being noticed. Open its picture, and show it to the user. A level that is noticed at every size went too far: generate again with a larger ratio. One that comes in at the same place as the one before saves little: leave it out. No camera in the sheet? Ask; without an answer, use the defaults and mark them as assumed. `warnings` says that a level stopped above what was asked? The mesh is torn, and a smaller ratio changes nothing: rebuild it first, a character with `meshmind:mesh_rebuild`.
 
 ## Moving parts
 
@@ -49,6 +49,8 @@ Every tool reads `blend_in` and writes `blend_out`. Pass both, with the same pat
 1. `meshmind:asset_export`. GLB carries LOD0 only, because glTF has no LOD switch; FBX carries every level, but not the ORM map, which goes beside it as a file. Meshes from outside need `license_id`.
 2. `meshmind:asset_validate` with `blend_in`, `category` and `glb_path`. With separate parts, validate the whole scene: a small part alone warns about too few triangles. It reads GLB only: when the delivery is FBX, export a GLB from the same `.blend` too and validate that one.
 3. An error? Fix the cause, export and validate again, until it passes. Never change the category or a limit to make it pass. A warning is a decision: fix it or explain it.
+
+**Somebody else imports it** (another skill, another tool, a person, or you in a project of the engine)? Deliver with `meshmind:asset_handoff` instead of steps 1 and 2: it exports, validates, and writes one folder with the files of each engine, the textures, and `<name>.handoff.md` and `.json`, which explain themselves. Pass `category`, `tris_max`, the camera, `looping_clips`, and in `notes` what was agreed and the file does not show. `passed: false` is step 3: fix it, and run it again. This skill stops at the folder: placing the model in the engine belongs to who receives it.
 
 Return the files, the `lit` contact sheet, dimensions, triangles per LOD, materials, texture size, the gate result and what was **not** checked (`metrics.checks_not_run`). Nobody has opened it in the engine yet: say so.
 

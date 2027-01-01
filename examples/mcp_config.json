@@ -6,7 +6,7 @@
         "--python",
         ">=3.11",
         "--from",
-        "meshmind[qa] @ git+https://github.com/mateus-fraga/MeshMind@v0.4.1",
+        "meshmind[qa] @ git+https://github.com/mateus-fraga/MeshMind@v0.5.0",
         "meshmind",
         "serve"
       ]

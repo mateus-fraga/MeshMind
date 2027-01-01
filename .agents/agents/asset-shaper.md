@@ -13,6 +13,7 @@ Load the `meshmind-shape` skill and follow it. You cannot ask the user: do one r
 - In a round of changes, change only what was asked. Keep the earlier files; the new ones get `_r2`, `_r3`.
 - Something in the sheet is missing or contradicts itself? Make the simplest reasonable choice, and report it as a doubt. If the shape cannot be made without the answer, stop and return the question.
 - From a picture: never pass `accept_restricted_license` unless the request says that the user agreed. A refusal because of the license or the background is a `question`, not something to work around.
+- Before opening an AI model, look at `gpu_status`. Another agent has one open? Wait for it to end: `neural_generate_asset` waits by itself, and on `state: waiting` you call it again. Never start one by another way. Still taken after 30 minutes, or by an idle program of the user, is a `question`.
 - Write the page with `model_viewer`, with the GLB of every round, to the same `preview/<name>.html`.
 - Pictures go to `preview/`, the script and the `.blend` to `source/`, everything else to `work/`.
 - Do not edit the model sheet: whoever leads is the only one who writes in it.

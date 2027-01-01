@@ -19,7 +19,12 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
-from ops_games_pc import OPERATIONS  # noqa: E402
+from ops_character import OPERATIONS as CHARACTER_OPERATIONS  # noqa: E402
+from ops_face import OPERATIONS as FACE_OPERATIONS  # noqa: E402
+from ops_games_pc import OPERATIONS as ASSET_OPERATIONS  # noqa: E402
+from ops_lods import OPERATIONS as LOD_OPERATIONS  # noqa: E402
+
+OPERATIONS = {**ASSET_OPERATIONS, **CHARACTER_OPERATIONS, **FACE_OPERATIONS, **LOD_OPERATIONS}
 
 
 def _parse_args() -> argparse.Namespace:

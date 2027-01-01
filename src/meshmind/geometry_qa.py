@@ -12,6 +12,9 @@ from typing import Any
 
 from meshmind.schemas import ValidationIssue
 
+# Above this, taking the mesh apart costs gigabytes.
+MAX_COMPONENTS = 200
+
 
 COLLISION_PREFIXES = ("UCX_", "UBX_", "USP_", "UCP_")
 
@@ -138,6 +141,14 @@ def _split_components(mesh: Any) -> list[Any]:
         return [welded.submesh([face_ids], append=True, repair=False) for face_ids in groups.values()]
 
 
+def _count_components(mesh: Any) -> int:
+    import trimesh  # type: ignore[import-not-found]
+
+    if not len(mesh.faces):
+        return 0
+    return int(trimesh.graph.connected_component_labels(mesh.face_adjacency, node_count=len(mesh.faces)).max()) + 1
+
+
 def detect_floaters(
     mesh_path: Path,
     *,
@@ -159,6 +170,12 @@ def detect_floaters(
     except (OSError, ValueError, RuntimeError) as exc:
         return FloaterReport(available=True, backend="trimesh", error=f"{type(exc).__name__}: {exc}")
 
+    pieces = _count_components(mesh)
+    if pieces > MAX_COMPONENTS:
+        return FloaterReport(
+            available=True, backend="trimesh", component_count=pieces,
+            error=f"{pieces} loose pieces, such as tufts of fur: too many to compare one by one. Look at the render.",
+        )
     parts = _split_components(mesh)
     if not parts:
         return FloaterReport(available=True, backend="trimesh", component_count=0, floater_count=0)

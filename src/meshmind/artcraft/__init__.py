@@ -21,7 +21,12 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from meshmind.artcraft.materials import RECIPES, TILE_SIZE_M
+from meshmind.artcraft import fabrics
+from meshmind.artcraft.materials import RECIPES, TILE_SIZE_M, USUAL
+
+RECIPES.update(fabrics.RECIPES)
+TILE_SIZE_M.update(fabrics.TILE_SIZE_M)
+USUAL.update(fabrics.USUAL)
 
 VERSION = "0.5.0"
 URL = f"https://github.com/storytold/materialcraft/releases/download/v{VERSION}/"
@@ -162,6 +167,7 @@ def create_texture(args: dict[str, Any]) -> dict[str, Any]:
         "state": "done", "seconds": seconds, "output_dir": str(folder), "preview": status["preview"],
         "graph": status["graph"], "material_from_textures": status["material_from_textures"],
         "warnings": status["warnings"],
+        **({"emissive": status["emissive"]} if status.get("emissive") else {}),
     }
 
 
@@ -253,18 +259,26 @@ def make(folder: Path) -> None:
                     # Two materials of one asset need different names in its record.
                     textures[key] = str(folder / f"{folder.name}_{key}.png")
                     shutil.move(path, textures[key])
+            glow = work / "maps" / "emissive.png"
+            if order["material"] in fabrics.RECIPES and glow.is_file():
+                shutil.move(glow, folder / f"{folder.name}_emissive.png")
             if "base_color" not in textures:
                 raise RuntimeError("the graph has no output named basecolor")
             _run(program, "render", graph, folder / "preview.png", "--scene", "sphere", "--size", "512x512", *settings)
         warnings = []
         if order["graph_path"]:
             warnings.append("Check with the user who made the graph before saying own-work, and which normal it writes.")
+        if (folder / f"{folder.name}_emissive.png").is_file():
+            status["emissive"] = str(folder / f"{folder.name}_emissive.png")
+            warnings.append("It glows: the bake does not carry emissive. Connect that map in the engine, with the UV of the tile.")
         status.update(
             state="done", finished=time.time(), graph=str(graph), preview=str(folder / "preview.png"), warnings=warnings,
             material_from_textures={
                 "textures": textures,
                 "tile_size_m": order["tile_size_m"] or TILE_SIZE_M.get(order["material"], 1.0),
                 "normal_convention": "opengl",
+                # The length of the cloth runs up the image.
+                **({"texture_direction": fabrics.TEXTURE_DIRECTION} if order["material"] in fabrics.RECIPES else {}),
                 **({} if order["graph_path"] else {"license_id": "own-work"}),
             },
         )

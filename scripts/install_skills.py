@@ -42,7 +42,7 @@ SRC_HOOKS = SRC / "hooks"
 SETUP_ENV = ROOT / "scripts" / "setup_env.sh"
 
 # As outras rules são de quem desenvolve o MeshMind e ficam só neste repositório.
-PROJECT_RULES = ("3d-assets.md",)
+PROJECT_RULES = ("3d-assets.md", "characters.md")
 
 STATE_DIR_NAME = ".meshmind-skills"
 INSTALL_JSON = "install.json"

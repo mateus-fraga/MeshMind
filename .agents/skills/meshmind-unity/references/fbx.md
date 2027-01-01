@@ -13,7 +13,7 @@ Checked in the Unity 6 manual in December 2026. Names of options may change betw
 **LODs** ([manual](https://docs.unity3d.com/Manual/lod-group-configure.html))
 
 - Names end in `_LOD0`, `_LOD1`, ... with 0 as the most detailed. Unity creates the LOD Group on import, with up to 8 levels.
-- Adjust the change distances in the LOD Group with the camera of the game. The default is only a start.
+- The values that Unity puts in the LOD Group are only a start. `meshmind:lod_compare` measures them: `screen_height` is the percentage where the level before ends. They hold for a **LOD Bias** of 1, in Project Settings > Quality; with 2, multiply them by 2.
 
 **Moving parts** (a drawer, a door)
 

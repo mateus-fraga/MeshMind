@@ -225,6 +225,22 @@ class TestGateIsHonest(PipelineCase):
             self.assertFalse(any("free for commercial" in n for n in record["notes"]))
 
 
+class TestLodThatStops(PipelineCase):
+    def test_it_is_said(self) -> None:
+        self.python(
+            "import bmesh\nm = bpy.data.meshes.new('m'); bm = bmesh.new()\n"
+            "for i in range(150):\n"
+            "    v = [bm.verts.new((i + x, y, z)) for x, y, z in ((0, 0, 0), (.5, 0, 0), (0, .5, 0), (0, 0, .5))]\n"
+            "    for a, b, c in ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)): bm.faces.new((v[a], v[b], v[c]))\n"
+            "bm.to_mesh(m); o = bpy.data.objects.new('SK_Torn', m); bpy.context.scene.collection.objects.link(o)\n"
+            "o.data.uv_layers.new(name='UVMap')"
+        )
+        made = self.call("mesh_generate_lods", object_name="SK_Torn", ratios=[1, 0.25, 0.05])
+        stopped = [x for x in made["lods"][1:] if x["triangles"] > 600 * x["ratio"] * 1.15 + 20]
+        self.assertTrue(stopped, made["lods"])
+        self.assertEqual(len([w for w in made["warnings"] if "stopped at" in w]), len(stopped))
+
+
 class TestAttachedAndMixedMeshes(PipelineCase):
     """Cases that a review of 0.3.0 broke before the release."""
 
@@ -257,6 +273,37 @@ class TestAttachedAndMixedMeshes(PipelineCase):
         )
         out = self.call("asset_export", output_path=str(self.dir / "r.glb"))
         self.assertEqual(out["roundtrip"]["mesh_count"], 2)
+
+    def test_lods_of_a_character_keep_four_bones_per_vertex(self) -> None:
+        self.box("SK_A", [1, 1, 1], [0, 0, 0])
+        self.python(
+            "arm = bpy.data.objects.new('Rig', bpy.data.armatures.new('Rig')); bpy.context.collection.objects.link(arm)\n"
+            "o = bpy.data.objects['SK_A']; bpy.context.view_layer.objects.active = o\n"
+            "s = o.modifiers.new('s', 'SUBSURF'); s.subdivision_type = 'SIMPLE'; s.levels = 4; bpy.ops.object.modifier_apply(modifier='s')\n"
+            "bpy.context.view_layer.objects.active = arm; bpy.ops.object.mode_set(mode='EDIT')\n"
+            "for i in range(12):\n"
+            "    b = arm.data.edit_bones.new(f'b{i}'); b.head = (0, 0, i); b.tail = (0, 0, i + 1)\n"
+            "    b.parent = arm.data.edit_bones[f'b{i - 1}'] if i else None\n"
+            "bpy.ops.object.mode_set(mode='OBJECT')\n"
+            "o.parent = arm; o.modifiers.new('A', 'ARMATURE').object = arm\n"
+            "groups = [o.vertex_groups.new(name=f'b{i}') for i in range(12)]\n"
+            "for v in o.data.vertices:\n"
+            "    for n in range(4): groups[(v.index * 5 + n * 3) % 12].add([v.index], 0.25, 'ADD')\n"
+            "mask = o.vertex_groups.new(name='Mask'); mask.add(range(len(o.data.vertices)), 0.3, 'ADD')"
+        )
+        self.call("mesh_generate_lods", object_name="SK_A", ratios=[1, 0.3])
+        self.python(
+            "o = bpy.data.objects['SK_A_LOD1']; mask = o.vertex_groups['Mask'].index\n"
+            "for v in o.data.vertices:\n"
+            "    bones = [g.weight for g in v.groups if g.group != mask and g.weight > 0]\n"
+            "    assert len(bones) <= 4 and abs(sum(bones) - 1) < 1e-4, bones\n"
+            "    assert abs(next(g.weight for g in v.groups if g.group == mask) - 0.3) < 1e-3"
+        )
+        glb = str(self.dir / "lods.glb")
+        self.call("asset_export", output_path=glb, lods="all")
+        report = self.call("rig_inspect", path=glb)
+        self.assertEqual((report["bones"], report["issues"]), (12, []))
+        self.assertEqual(report["skinned_meshes"]["SK_A_LOD1"]["max_influences"], 4)
 
     def test_gate_compares_the_file_with_the_scene(self) -> None:
         self.box("SM_A", [1, 1, 1], [0, 0, 0])

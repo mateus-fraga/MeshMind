@@ -13,8 +13,9 @@ O guia vale para skill nova, mudança em uma existente e divisão de uma skill e
 | `meshmind-asset` | Orquestrador: pedido, ordem das etapas, aprovações e entrega | "Crie uma mesa para o meu jogo" |
 | `meshmind-shape` | Forma no Sculta, em rodadas | "Quero só ver a forma da porta" |
 | `meshmind-finish` | Malha pronta até o arquivo final | "Conserte este GLB e faça os LODs" |
+| `meshmind-character` | Personagens, roupas, pelo, esqueleto, clipes e partes que se movem | "Quantos triângulos uma raposa vestida deve ter?" |
 | `meshmind-unity` | Asset pronto dentro da Unity | "O modelo chegou deitado na Unity" |
-| `meshmind-rig-check` | Conferência manual do rig | "O joelho dobra para o lado errado" |
+| `meshmind-rig-check` | Achar por que um rig deforma mal | "O joelho dobra para o lado errado" |
 
 ## Construção
 
@@ -68,6 +69,14 @@ texture, reduce or re-export it. Not for creating a new object
 (meshmind-asset) or Unity import settings (meshmind-unity).
 ```
 
+### Pesquisa dentro da skill
+
+A pesquisa fica em `references/`, um assunto por arquivo, para o agente ler só o que precisa. Cada afirmação diz de onde vem: `[source]` (lida em fonte primária), `[measured]` (medida por nós), `[practice]` (costume da área), `[proposal]` (sugestão nossa) ou `[untested]` (ninguém rodou ainda).
+
+- Um número da pesquisa é ponto de partida da conversa. Só vira limite quando o usuário concorda.
+- O que um arquivo prova vira ferramenta e hook. O que depende de olhar continua como pergunta, e a entrega diz que não foi conferido.
+- Os links e as licenças ficam em um arquivo só, com o mês da leitura.
+
 ### 5. Escrever as instruções
 
 - Em inglês, mandando responder no idioma do usuário.
@@ -98,7 +107,7 @@ python -m unittest tests.test_skills tests.test_installer -v
 
 Confere cabeçalho e tamanho da descrição, arquivos citados e esquecidos, nomes de skills, ferramentas e campos do MCP, e os limites do perfil.
 
-**Mudou o nome de uma skill?** Atualize também o `asset-finisher`, a rule `3d-assets.md`, o README e os testes. Acrescente o nome antigo ao teste `test_update_takes_out_the_old_skill_names`: quem atualiza não pode ficar com as duas, nem perder o que editou.
+**Mudou o nome de uma skill?** Atualize também o `asset-finisher`, as rules `3d-assets.md` e `characters.md`, o README e os testes. Acrescente o nome antigo ao teste `test_update_takes_out_the_old_skill_names`: quem atualiza não pode ficar com as duas, nem perder o que editou.
 
 ### 2. Disparo
 

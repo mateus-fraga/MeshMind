@@ -17,21 +17,26 @@ import signal
 import subprocess
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from meshmind import gpu
 from meshmind.neural.background import cut_out, is_cut_out, rembg_command
 from meshmind.neural.pictures import open_rgba
+from meshmind.neural.views import view_arguments, write_rig
 from meshmind.neural.base import BackendSpec, NeuralAdapter, NeuralRequest, NeuralResult
 from meshmind.provenance import sha256_file
 
 DEFAULT_NEURAL_TIMEOUT_SECONDS = 600
-PLACEHOLDER = re.compile(r"\{(image|prompt|seed|output|output_dir|bg_remover|backend)\}")
+PLACEHOLDER = re.compile(r"\{(image|prompt|seed|output|output_dir|bg_remover|backend|views_dir)\}")
 # Script of a tool changed to use only parts free for commercial use -> the file that proves it.
 COMMERCIAL_VERSIONS = {
     "generate_commercial.py": "commercial_guard.py",  # maksonlee/TRELLIS.2
     "generate.py": "shims/nvdiffrast/torch.py",  # 4lbi3/3DGen-consumer-trellis2-triposg-pixal3d
 }
+# Program of trellis.cpp: MIT, with no Python, no nvdiffrast and no RMBG inside.
+TRELLIS_CPP = "trellis-cli"
 # Names that generators give to the whole asset when they also write each part.
 WHOLE_ASSET_NAMES = ("object", "mesh", "model", "output")
 
@@ -69,9 +74,13 @@ def render_command(template: list[str], request: NeuralRequest) -> list[str]:
         "output_dir": str(request.output_path.parent),
         "bg_remover": request.background_remover,
         "backend": request.backend_id,
+        "views_dir": str(request.extra["views_dir"]) if request.extra.get("views_dir") else None,
     }
     argv: list[str] = []
     for token in template:
+        if token == "{views}":
+            argv += view_arguments(request.views)
+            continue
         if any(values[name] is None for name in PLACEHOLDER.findall(token)):
             # Drop the flag that came just before a bare `{optional}`.
             if PLACEHOLDER.fullmatch(token) and argv and re.fullmatch(r"--?[A-Za-z][\w-]*", argv[-1]):
@@ -130,6 +139,13 @@ class SubprocessNeuralAdapter(NeuralAdapter):
                 self._problem = f"{spec.env_var} could not be read: {exc}"
         else:
             self._template = list(command_template)
+        # Some tools read several pictures with another script.
+        several = os.environ.get(spec.env_var.removesuffix("_CMD") + "_VIEWS_CMD", "")
+        try:
+            self._views_template = parse_command_template(several) or self._template
+        except ValueError as exc:
+            self._views_template = self._template
+            self._problem = f"{spec.env_var.removesuffix('_CMD')}_VIEWS_CMD could not be read: {exc}"
         self.timeout_seconds = timeout_seconds if timeout_seconds is not None else _read_timeout()
         folder = os.environ.get(spec.env_var.removesuffix("_CMD") + "_CWD", "").strip()
         self._cwd = Path(folder).expanduser() if folder else None
@@ -151,17 +167,21 @@ class SubprocessNeuralAdapter(NeuralAdapter):
             )
         if self._cwd is not None and not self._cwd.is_dir():
             return f"Folder of backend '{self.spec.id}' not found: {self._cwd}"
-        if self._program() is None:
+        if self._program(self._template) is None:
             return f"Executable '{self._template[0]}' for backend '{self.spec.id}' was not found."
         return None
 
-    def _program(self) -> str | None:
+    def takes_views(self) -> bool:
+        """Whether the command, as configured, passes on more than one picture."""
+        return any(token == "{views}" or "{views_dir}" in token for token in self._views_template)
+
+    def _program(self, template: list[str]) -> str | None:
         """Where the executable is. `.venv/bin/python` counts from the folder of the tool."""
-        program = Path(self._template[0])
-        if "/" in self._template[0] or os.sep in self._template[0]:
+        program = Path(template[0])
+        if "/" in template[0] or os.sep in template[0]:
             found = (self._cwd or Path.cwd()) / program
             return str(found) if found.is_file() else None
-        return shutil.which(self._template[0]) or (str(program.resolve()) if program.is_file() else None)
+        return shutil.which(template[0]) or (str(program.resolve()) if program.is_file() else None)
 
     def _build_env(self, request: NeuralRequest) -> dict[str, str]:
         env = os.environ.copy()
@@ -178,7 +198,7 @@ class SubprocessNeuralAdapter(NeuralAdapter):
             env["MESHMIND_NEURAL_SEED"] = str(request.seed)
         return env
 
-    def commercial_version(self) -> bool:
+    def commercial_version(self, template: list[str] | None = None) -> bool:
         """Whether the command is a version of the tool made without the non-commercial parts.
 
         A name in the command proves nothing: the file that replaces nvdiffrast has to be there.
@@ -186,31 +206,36 @@ class SubprocessNeuralAdapter(NeuralAdapter):
         """
         if os.environ.get(self.spec.env_var.removesuffix("_CMD") + "_COMMERCIAL", "").strip() == "1":
             return True
-        for position, token in enumerate(self._template):
+        template = self._template if template is None else template
+        if template and re.split(r"[\\/]", template[0])[-1].removesuffix(".exe") == TRELLIS_CPP:
+            # Direct3D-V3, which it also runs, has weights under a license that we did not check.
+            return not any("direct3d" in token for token in template)
+        for position, token in enumerate(template):
             script = Path(token)
-            if script.name not in COMMERCIAL_VERSIONS or "rmbg2" in self._template[position:]:
+            if script.name not in COMMERCIAL_VERSIONS or "rmbg2" in template[position:]:
                 continue
             script = (self._cwd or Path.cwd()) / script
             if script.is_file() and (script.parent / COMMERCIAL_VERSIONS[script.name]).is_file():
                 return True
         return False
 
-    def restricted_exporter(self) -> str | None:
+    def restricted_exporter(self, template: list[str] | None = None) -> str | None:
         """The non-commercial library that this command uses to write the GLB."""
-        return None if self.commercial_version() else self.spec.restricted_exporter
+        return None if self.commercial_version(template) else self.spec.restricted_exporter
 
-    def _restricted_remover(self) -> str | None:
+    def _restricted_remover(self, template: list[str] | None = None) -> str | None:
         """The non-commercial remover that this command runs on a picture that is not cut out."""
         spec = self.spec
-        if self.commercial_version():
+        template = self._template if template is None else template
+        if self.commercial_version(template):
             return None
-        if spec.background_remover_flag is not None and spec.background_remover_flag not in self._template:
+        if spec.background_remover_flag is not None and spec.background_remover_flag not in template:
             return None
-        if spec.background_remover_off_flag in self._template:
+        if spec.background_remover_off_flag in template:
             return None
         return spec.restricted_background_remover
 
-    def _prepare_background(self, request: NeuralRequest, folder: Path) -> tuple[Path | None, str, list[str], str | None]:
+    def _prepare_background(self, request: NeuralRequest, folder: Path, template: list[str]) -> tuple[Path | None, str, list[str], str | None]:
         """(picture to use, remover that really ran, warnings, error)."""
         picture, wanted = request.image_path, request.background_remover
         if picture is None:
@@ -228,9 +253,9 @@ class SubprocessNeuralAdapter(NeuralAdapter):
             if error is None:
                 return output, wanted, [], None
             warnings.append(error)
-        if wanted != "none" and any("{bg_remover}" in token for token in self._template):
+        if wanted != "none" and any("{bg_remover}" in token for token in template):
             return picture, f"{wanted} (by the configured command)", warnings, None
-        restricted = self._restricted_remover()
+        restricted = self._restricted_remover(template)
         if restricted is None:
             warnings.append("The picture has no transparent background: the backend decides what to do with it.")
             return picture, "chosen by the backend", warnings, None
@@ -269,40 +294,60 @@ class SubprocessNeuralAdapter(NeuralAdapter):
         if final.suffix.lower() != ".glb":
             # An OBJ leaves its colors in other files, which would be lost.
             return failed(f"output_path has to end in .glb, not '{final.suffix}'.")
+        template = self._views_template if request.views else self._template
+        if request.views and not self.takes_views():
+            return failed(
+                f"Backend '{self.spec.id}', as configured, reads one picture only, and would ignore the other sides. "
+                "Configure a command with {views} or {views_dir} (docs/neural.md), or pass only image_path."
+            )
+        if self._program(template) is None:
+            return failed(f"Executable '{template[0]}' for backend '{self.spec.id}' was not found.")
         final.parent.mkdir(parents=True, exist_ok=True)
         # The tool writes in a folder of its own. A file left by an earlier run is not a result, and
         # a run that fails does not destroy the mesh that was there.
         with tempfile.TemporaryDirectory(prefix=".meshmind_", dir=final.parent, ignore_cleanup_errors=True) as name:
             folder = Path(name) / "out"
             folder.mkdir()
-            exporter = self.restricted_exporter()
+            exporter = self.restricted_exporter(template)
             if exporter and not request.accept_restricted_license:
                 return failed(
                     f"Backend '{self.spec.id}', as configured, writes the GLB with {exporter}, which is not for "
                     "commercial use. Configure one of the versions without it (docs/neural.md), or, for a "
                     "non-commercial asset, pass accept_restricted_license."
                 )
-            picture, remover, warnings, error = self._prepare_background(request, Path(name))
+            picture, remover, warnings, error = self._prepare_background(request, Path(name), template)
+            sides: dict[str, Path] = {}
+            for view, path in request.views.items():
+                if error is not None:
+                    break
+                # The remover of the worst picture is the one that goes to the record.
+                room = Path(name) / view
+                room.mkdir()
+                ready, used, more, error = self._prepare_background(replace(request, image_path=path), room, template)
+                sides[view] = (ready or path).resolve()
+                warnings += [f"{view}: {text}" for text in more]
+                if used == self._restricted_remover(template) or not remover or remover.startswith("none"):
+                    remover = used
             if exporter:
                 warnings.append(f"The GLB is written with {exporter}, which is not for commercial use.")
             if error is not None:
                 return failed(error, warnings)
-            inner = NeuralRequest(
-                backend_id=request.backend_id, output_path=folder / final.name,
-                image_path=picture.resolve() if picture is not None else None, prompt=request.prompt, seed=request.seed,
-                background_remover=request.background_remover, pixel_match=request.pixel_match,
-                prop_sheet=request.prop_sheet, accept_restricted_license=request.accept_restricted_license,
-                extra=dict(request.extra),
-            )
+            picture = picture.resolve() if picture is not None else None
+            extra = dict(request.extra)
+            if any("{views_dir}" in token for token in template) and picture is not None:
+                extra["views_dir"] = write_rig({"front": picture, **sides}, Path(name) / "views").resolve()
+            inner = replace(request, output_path=folder / final.name, image_path=picture, views=sides, extra=extra)
             started = time.monotonic()
-            argv = [str(self._program()), *render_command(self._template, inner)[1:]]
+            argv = [str(self._program(template)), *render_command(template, inner)[1:]]
             try:
                 process = subprocess.Popen(
                     argv, env=self._build_env(inner), cwd=self._cwd,
                     # The input of the server carries the MCP messages: a child must not read it.
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     text=True, encoding="utf-8", errors="replace", start_new_session=os.name != "nt",
+                    **gpu.popen_options(),
                 )
+                gpu.started(process)
             except OSError as exc:
                 return failed(f"Failed to launch backend '{self.spec.id}': {exc}", warnings)
             try:
@@ -327,7 +372,7 @@ class SubprocessNeuralAdapter(NeuralAdapter):
                     return failed(f"Backend '{self.spec.id}' wrote a file that is not a GLB: {mesh.name}", warnings)
             os.replace(mesh, final)
 
-        restricted = [part for part in (remover if remover == self._restricted_remover() else None, exporter) if part]
+        restricted = [part for part in (remover if remover == self._restricted_remover(template) else None, exporter) if part]
         metadata: dict[str, Any] = {
             "background_remover": remover,
             "exporter": exporter,
@@ -335,6 +380,7 @@ class SubprocessNeuralAdapter(NeuralAdapter):
             "output_bytes": final.stat().st_size,
             "seconds": round(time.monotonic() - started, 1),
             "pixel_match": request.pixel_match,
+            "views": ["front", *request.views] if request.views else [],
             "prop_sheet": request.prop_sheet,
         }
         return NeuralResult(

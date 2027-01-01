@@ -80,6 +80,8 @@ class BackendSpec:
     background_remover_off_flag: str | None = None
     # Library not for commercial use that the official tool runs to write the GLB.
     restricted_exporter: str | None = None
+    # Whether a version of the tool reads several sides of the same object.
+    supports_views: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -95,6 +97,7 @@ class BackendSpec:
             "env_var": self.env_var,
             "supports_pixel_match": self.supports_pixel_match,
             "supports_prop_sheets": self.supports_prop_sheets,
+            "supports_views": self.supports_views,
             "recommended": self.recommended,
             "restricted_background_remover": self.restricted_background_remover,
             "restricted_exporter": self.restricted_exporter,
@@ -114,6 +117,10 @@ class NeuralRequest:
     pixel_match: bool = False
     prop_sheet: bool = False
     accept_restricted_license: bool = False
+    # Other sides of the object of image_path: {"back": Path, "left": Path}. See neural/views.py.
+    views: dict[str, Path] = field(default_factory=dict)
+    # What looks like several figures is one asset, like a pair of boots.
+    several_objects: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 

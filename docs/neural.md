@@ -16,6 +16,7 @@ Duas variáveis por gerador, no `env` do servidor `meshmind` (`.mcp.json`):
 | `MESHMIND_<NOME>_CWD` | A pasta em que ele roda, quase sempre a do repositório dele |
 | `MESHMIND_NEURAL_TIMEOUT` | Limite em segundos (padrão: 600). A primeira vez baixa os pesos: use mais |
 | `MESHMIND_REMBG_BIN` | Caminho do `rembg`, quando ele não está no `PATH` |
+| `MESHMIND_<NOME>_VIEWS_CMD` | Só quando o gerador usa outro comando para várias imagens, como o Pixal3D |
 | `MESHMIND_<NOME>_COMMERCIAL` | `1` declara que você conferiu, e a sua versão não usa partes não comerciais |
 
 ```json
@@ -28,12 +29,50 @@ Duas variáveis por gerador, no `env` do servidor `meshmind` (`.mcp.json`):
 
 Reinicie o servidor e confira com `meshmind doctor`.
 
-O comando aceita `{image}`, `{prompt}`, `{seed}`, `{output}` (o `.glb` a escrever), `{output_dir}` (para quem escolhe o nome do arquivo), `{bg_remover}` e `{backend}`. Uma opção sem valor sai do comando, com o nome dela.
+O comando aceita `{image}`, `{prompt}`, `{seed}`, `{output}` (o `.glb` a escrever), `{output_dir}` (para quem escolhe o nome do arquivo), `{bg_remover}`, `{backend}`, `{views}` e `{views_dir}` ([várias imagens](#várias-imagens-um-modelo)). Uma opção sem valor sai do comando, com o nome dela.
+
+## Um modelo de IA por vez
+
+Dois modelos abertos juntos não cabem em 8 GB de memória de vídeo. Por isso o MeshMind só abre um de cada vez:
+
+- Antes de abrir um modelo, `neural_generate_asset` confere se outro agente ou outra conversa já abriu um, e espera ele terminar. Depois de `wait_seconds` (padrão: 45) ele responde `waiting`, sem abrir nada, e o agente chama de novo. Quando o modelo termina ou trava, a vez é liberada.
+- Ele também espera um modelo aberto por você na placa, como no Ollama ou no ComfyUI. Se estiver parado, o agente pede que você feche. O MeshMind nunca fecha um programa seu.
+- `gpu_status` mostra quem está usando a placa e quanta memória está livre.
+- Para um modelo sem ferramenta no MeshMind, use a mesma fila: `meshmind gpu run --name Kimodo -- COMANDO`. Ele espera a placa ficar livre e então abre o modelo. No Claude Code, o hook bloqueia os modelos conhecidos abertos pelo terminal fora da fila.
+
+Os programas abertos e a memória vêm do `nvidia-smi`. Sem ele, como em placas AMD, só a fila funciona. Tem mais de uma placa? `MESHMIND_GPU_CHECK=off` desliga a procura por outros programas, e a fila continua.
+
+## Várias imagens, um modelo
+
+Uma folha com a frente e as costas do personagem na mesma imagem vira **dois personagens**. Para sair um só, cada lado vai em uma imagem, e todas vão juntas para um gerador que as lê:
+
+1. `neural_split_views` corta a folha em uma imagem por lado, na mesma escala. Sem IA. Quem já tem um arquivo por lado pula esta parte.
+2. `neural_generate_asset` recebe a frente em `image_path` e os outros lados em `views`: `{"back": "costas.png", "right": "direita.png"}`. Aceita também `left`, `top`, `bottom` e as diagonais.
+3. Uma imagem com mais de uma figura é recusada, antes de gastar a placa de vídeo. Os lados também são recusados quando o gerador configurado só lê uma imagem.
+
+Os nomes são de quem olha de frente: em `right`, o rosto aponta para a esquerda da imagem.
+
+| Gerador | Licença | Como ligar |
+| :-- | :-- | :-- |
+| [trellis.cpp](https://github.com/pwilkin/trellis.cpp): TRELLIS.2 em C++, com programa pronto para Windows e Linux, até 12 lados | MIT. Não usa o `nvdiffrast`, e remove o fundo com o BiRefNet (MIT) | `{views}` no comando |
+| [Pixal3D](https://github.com/TencentARC/Pixal3D), com `inference_mv.py` | MIT, mas grava o GLB com o `nvdiffrast`: só para uso não comercial | `MESHMIND_PIXAL3D_VIEWS_CMD`, com `{views_dir}` |
+
+```json
+"env": {
+  "MESHMIND_TRELLIS2_CMD": "[\"/caminho/trellis-cli\", \"{image}\", \"{output}\", \"--models\", \"/caminho/pesos\", \"--res\", \"512\", \"--require-gpu\", \"--seed\", \"{seed}\", \"{views}\"]",
+  "MESHMIND_NEURAL_TIMEOUT": "3600"
+}
+```
+
+- **Memória:** o autor diz que o modo de 1024 cabe em 16 GB, e que mais lados não aumentam o pico, só o tempo. Ele não publica um número para 8 GB. Em uma placa assim, comece com `--res 512` e os pesos menores (`q4`, cerca de 6 GB).
+- **Comercial:** o MeshMind reconhece o `trellis-cli`. Com `--model direct3d` ele volta a recusar, porque não conferimos a licença daqueles pesos.
+- **Não rodamos nenhum dos dois** com placa de vídeo. O formato dos comandos segue o código e os exemplos de cada um, em dezembro de 2026.
 
 ## Comandos
 
 | Gerador | Comando, depois do `python` |
 | :-- | :-- |
+| [Pixal3D](https://github.com/TencentARC/Pixal3D), vários lados | `inference_mv.py --views_dir {views_dir} --output {output} --seed {seed}` |
 | [Pixal3D](https://github.com/TencentARC/Pixal3D) | `inference.py --image {image} --output {output} --seed {seed}` |
 | [TripoSR](https://github.com/VAST-AI-Research/TripoSR) | `run.py {image} --output-dir {output_dir} --model-save-format glb` |
 | [PartCrafter](https://github.com/wgsxm/PartCrafter) | `scripts/inference_partcrafter.py --image_path {image} --num_parts 4 --output_dir {output_dir} --tag out --seed {seed}` |

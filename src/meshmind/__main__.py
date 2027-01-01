@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from meshmind import __version__
+from meshmind import __version__, gpu
 from meshmind.artcraft import find_materialcraft
 from meshmind.artcraft import install as install_materialcraft
 from meshmind.blender_bridge import find_blender_executable
@@ -47,6 +47,14 @@ def _build_parser() -> argparse.ArgumentParser:
     artcraft = sub.add_parser("artcraft", help="Textures with MaterialCraft, from ArtCraft (free).")
     artcraft.add_argument("action", choices=["install", "status"], help="install downloads it to ~/.meshmind/tools.")
 
+    card = sub.add_parser("gpu", help="One AI model on the video card at a time.")
+    card_actions = card.add_subparsers(dest="action", required=True)
+    card_actions.add_parser("status", help="Which model has the card.")
+    card_run = card_actions.add_parser("run", help="Wait for the card, and then run a model: gpu run --name Kimodo -- COMMAND")
+    card_run.add_argument("--name", required=True)
+    card_run.add_argument("--wait", type=float, default=float("inf"), metavar="SECONDS", help="Give up after this long (default: never).")
+    card_run.add_argument("argv", nargs=argparse.REMAINDER)
+
     init_token = sub.add_parser(
         "init-token", help="Generate a 0600 local MCP authentication token file."
     )
@@ -82,6 +90,22 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"materialcraft_cli": program}, indent=2))
         return 0
 
+    if args.command == "gpu":
+        if args.action == "status":
+            print(json.dumps(gpu.status(), indent=2))
+            return 0
+        command = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+        if not command:
+            parser.error("gpu run needs a command after --")
+        try:
+            return gpu.run(args.name, command, args.wait)
+        except gpu.GpuBusy as exc:
+            print(exc, file=sys.stderr)
+            return gpu.BUSY_EXIT_CODE
+        except OSError as exc:
+            print(f"Could not start {command[0]}: {exc}", file=sys.stderr)
+            return 1
+
     if args.command == "doctor":
         blender_bin = find_blender_executable()
         validator = find_gltf_validator()
@@ -106,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
             "gltf_validator": validator[-1] if validator else None,
             "profiles": list_profiles(),
             "neural_backends": neural_summary,
+            "gpu": gpu.status(),
             "perceptual_backends": available_perceptual_backends(),
             "optional_tools": {
                 "rembg": rembg_command(),

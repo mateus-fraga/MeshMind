@@ -9,6 +9,7 @@ Notes for Blender 5.2 LTS compatibility:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -28,6 +29,9 @@ from subject_mask import bounds, subject_mask  # type: ignore[import-not-found] 
 LOD_SUFFIX_RE = re.compile(r"_LOD(\d+)$")
 COLLISION_PREFIXES = ("UCX_", "UBX_", "USP_", "UCP_")
 SOURCES_PROP = "meshmind_sources"
+HIDDEN_PROP = "meshmind_hidden"  # skin under the clothes, that the game turns off
+# Clothes, tufts and pieces of a split body: open on purpose. "border": the edge meets another piece.
+OPEN_PROP = "meshmind_open_surface"
 SOURCE_UV = "UVMap_Source"
 # Coordinates in meters for tiling textures. Only the bake reads them.
 TILE_UV = "UVMap_Tile"
@@ -263,7 +267,8 @@ def op_scene_inspect(params: dict[str, Any]) -> dict[str, Any]:
                 bm.from_mesh(mesh)
                 ngons = sum(1 for f in bm.faces if len(f.verts) > 4)
                 tris = sum(len(f.verts) - 2 for f in bm.faces if len(f.verts) >= 3)
-                non_manifold = sum(1 for e in bm.edges if not e.is_manifold)
+                open_surface = OPEN_PROP in obj
+                non_manifold = sum(1 for e in bm.edges if (len(e.link_faces) > 2 if open_surface else not e.is_manifold))
                 zero_area = sum(1 for f in bm.faces if f.calc_area() <= 1e-8)
                 bm.transform(obj.matrix_world)
                 world_area = sum(f.calc_area() for f in bm.faces)
@@ -283,6 +288,8 @@ def op_scene_inspect(params: dict[str, Any]) -> dict[str, Any]:
                     "bbox_max": [round(float(v), 5) for v in bmax],
                     "geometry_hash": _mesh_geometry_hash(obj),
                     "lod": _lod_level(obj.name),
+                    "hidden_by_clothes": HIDDEN_PROP in obj,
+                    "open_surface": str(obj.get(OPEN_PROP, "")),
                     "sources": _get_sources(obj),
                     "material_images": {
                         m.name: _material_images(m) for m in mesh.materials if m is not None
@@ -396,7 +403,7 @@ def op_scene_import_mesh(params: dict[str, Any]) -> dict[str, Any]:
     if not src.is_file():
         raise FileNotFoundError(f"Mesh file not found: {src}")
     suffix = src.suffix.lower()
-    before = set(bpy.data.objects.keys())
+    before, actions = set(bpy.data.objects.keys()), set(bpy.data.actions.keys())
     if suffix in {".glb", ".gltf"}:
         # The importer would add an icosphere mesh to draw the bones with.
         options = bpy.ops.import_scene.gltf.get_rna_type().properties
@@ -420,8 +427,9 @@ def op_scene_import_mesh(params: dict[str, Any]) -> dict[str, Any]:
     source = {"kind": str(params.get("source_kind", "external")), "file": src.name}
     if params.get("script_sha256"):
         source["script_sha256"] = str(params["script_sha256"])
-    for obj in meshes:
-        _set_sources(obj, params.get("sources") or [source])
+    made = [a for a in bpy.data.actions if a.name not in actions]
+    for item in [*meshes, *(o for o in imported if o.type == "ARMATURE"), *made]:
+        _set_sources(item, params.get("sources") or [source])
     names = [o.name for o in imported]
     warnings: list[str] = []
     if params.get("normalize_on_import", False):
@@ -885,10 +893,108 @@ def op_mesh_retopo(params: dict[str, Any]) -> dict[str, Any]:
         _ensure_single_selection(obj)
         bpy.ops.object.modifier_apply(modifier=mod.name)
     else:
-        raise ValueError(f"Unsupported retopo strategy: {strategy}")
+        raise ValueError(f"Unsupported retopo strategy: {strategy} (use decimate or voxel)")
     _save_blend(params.get("blend_out"))
     final_tris = sum(max(0, len(p.vertices) - 2) for p in obj.data.polygons)
     return {"object_name": obj.name, "strategy": strategy, "final_tris": final_tris}
+
+
+def _part_slots(name: str) -> list[tuple[Any, Any]]:
+    return [(a, s) for a in bpy.data.actions for s in a.slots if s.target_id_type == "OBJECT" and s.name_display == name]
+
+
+def _rename_part_clips(old: str, new: str) -> None:
+    """The clip of a rigid part finds it by name, and a part with levels has another name."""
+    if old != new:
+        for _, slot in _part_slots(old):
+            slot.name_display = new
+
+
+def _copy_part_clips(source: str, target: str) -> None:
+    for action, slot in _part_slots(target):
+        action.slots.remove(slot)
+    for action, slot in _part_slots(source):
+        copy = action.slots.new("OBJECT", target)
+        for strip in (s for layer in action.layers for s in layer.strips):
+            bag = strip.channelbag(slot)
+            for curve in bag.fcurves if bag else ():
+                made = strip.channelbag(copy, ensure=True).fcurves.new(curve.data_path, index=curve.array_index)
+                made.keyframe_points.add(len(curve.keyframe_points))
+                for key, old in zip(made.keyframe_points, curve.keyframe_points):
+                    key.co, key.interpolation = old.co, old.interpolation
+                    key.handle_left, key.handle_right = old.handle_left, old.handle_right
+                made.update()
+
+
+def _keep_border(obj: Any, mod: Any) -> str:
+    """The edge where two pieces of a body meet stays the same in every level, or the skin would open."""
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        border = sorted({v.index for e in bm.edges if e.is_boundary for v in e.verts})
+    finally:
+        bm.free()
+    group = obj.vertex_groups.new(name="MeshMind_Border")
+    if border:
+        group.add(border, 1.0, "REPLACE")
+    mod.vertex_group, mod.invert_vertex_group, mod.vertex_group_factor = group.name, True, 1000.0
+    return group.name
+
+
+def _pack_shapes(obj: Any) -> dict[str, tuple[float, list[int]]]:
+    """Blend shapes as vertex groups, which the reduction mixes when it merges vertices. Blender does not reduce a mesh with shapes."""
+    shapes = obj.data.shape_keys
+    if shapes is None:
+        return {}
+    blocks = list(shapes.key_blocks)
+    count = len(obj.data.vertices)
+
+    def read(block: Any) -> Any:
+        out = np.empty(count * 3, dtype=np.float32)
+        block.data.foreach_get("co", out)
+        return out.reshape(-1, 3)
+
+    rest = read(blocks[0])
+    moves = {b.name: read(b) - rest for b in blocks[1:]}
+    obj.shape_key_clear()
+    packed = {}
+    for i, (name, move) in enumerate(moves.items()):
+        reach = max(float(np.abs(move).max()), 1e-9)
+        packed[name] = (reach, [obj.vertex_groups.new(name=f"MeshMind_Shape_{i}_{axis}").index for axis in "xyz"])
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        layer = bm.verts.layers.deform.verify()
+        for v in bm.verts:
+            for name, (reach, groups) in packed.items():
+                for axis, group in enumerate(groups):
+                    v[layer][group] = float(moves[name][v.index, axis] / reach * 0.5 + 0.5)
+        bm.to_mesh(obj.data)
+    finally:
+        bm.free()
+    return packed
+
+
+def _unpack_shapes(obj: Any, packed: dict[str, tuple[float, list[int]]]) -> None:
+    if not packed:
+        return
+    count = len(obj.data.vertices)
+    column = {group: (name, axis) for name, (_, groups) in packed.items() for axis, group in enumerate(groups)}
+    moves = {name: np.full((count, 3), 0.5, dtype=np.float32) for name in packed}
+    for v in obj.data.vertices:
+        for g in v.groups:
+            if g.group in column:
+                name, axis = column[g.group]
+                moves[name][v.index, axis] = g.weight
+    for group in sorted(column, reverse=True):
+        obj.vertex_groups.remove(obj.vertex_groups[group])
+    rest = np.empty(count * 3, dtype=np.float32)
+    obj.data.vertices.foreach_get("co", rest)
+    obj.shape_key_add(name="Basis", from_mix=False)
+    for name, (reach, _) in packed.items():
+        block = obj.shape_key_add(name=name, from_mix=False)
+        block.data.foreach_set("co", rest + (moves[name].ravel() - 0.5) * 2 * reach)
+        block.value = 0.0
 
 
 def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
@@ -907,7 +1013,9 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
         )
     for old in [o for o in bpy.data.objects if LOD_SUFFIX_RE.sub("", o.name) == base and _lod_level(o.name)]:
         bpy.data.objects.remove(old)
+    before = obj.name
     obj.name = f"{base}_LOD0"
+    _rename_part_clips(before, obj.name)
     created = []
     for idx, ratio in enumerate(ratios):
         if idx == 0:
@@ -920,12 +1028,30 @@ def op_mesh_generate_lods(params: dict[str, Any]) -> dict[str, Any]:
             level.data.name = f"{level.name}_Mesh"
             for collection in obj.users_collection:
                 collection.objects.link(level)
+            _copy_part_clips(obj.name, level.name)
+            packed = _pack_shapes(level)
             mod = level.modifiers.new(name=f"LOD{idx}_Decimate", type="DECIMATE")
             mod.ratio = max(0.05, min(1.0, ratio))
+            keep = _keep_border(level, mod) if obj.get(OPEN_PROP) == "border" else None
             _ensure_single_selection(level)
             bpy.ops.object.modifier_apply(modifier=mod.name)
+            if keep is not None:
+                level.vertex_groups.remove(level.vertex_groups[keep])
+            if level.vertex_groups and level.find_armature():
+                # Vertices that were merged add up their bones, and engines keep 4.
+                bpy.ops.object.vertex_group_limit_total(group_select_mode="BONE_DEFORM", limit=4)
+                bpy.ops.object.vertex_group_normalize_all(group_select_mode="BONE_DEFORM", lock_active=False)
+            _unpack_shapes(level, packed)
         tris = sum(max(0, len(p.vertices) - 2) for p in level.data.polygons)
         created.append({"name": level.name, "lod": idx, "ratio": ratio, "triangles": tris})
+        asked = created[0]["triangles"] * ratio
+        if idx and tris > asked * 1.15 + 20:
+            warnings.append(
+                f"{level.name} stopped at {tris} triangles, and {ratio:g} asked for {round(asked)}. Open edges, faces that share "
+                "an edge with two others and loose pieces block the reduction. Rebuild the mesh before the LODs, "
+                "then make a new UV and bake: mesh_rebuild for a character. mesh_retopo with voxel closes the edges of an object, "
+                "but one with holes comes out hollow."
+            )
     _save_blend(params.get("blend_out"))
     return {"lods": created, "warnings": warnings}
 
@@ -1695,8 +1821,8 @@ def _scene_bounds(meshes: list[Any]) -> tuple[Vector, float]:
     return center, radius
 
 
-def _contact_sheet(paths: list[str], output_path: Path) -> str | None:
-    """Put the views side by side, two per row: one picture to show the user."""
+def _contact_sheet(paths: list[str], output_path: Path, columns: int | None = None) -> str | None:
+    """Put the views side by side, two per row, or three when there are many: one picture to show the user."""
     if len(paths) < 2:
         return None
     tiles = []
@@ -1707,9 +1833,10 @@ def _contact_sheet(paths: list[str], output_path: Path) -> str | None:
         img.pixels.foreach_get(pixels)
         tiles.append(pixels.reshape(height, width, 4))
         bpy.data.images.remove(img)
-    if len(tiles) % 2:
+    columns = min(columns or (2 if len(tiles) <= 4 else 3), len(tiles))
+    while len(tiles) % columns:
         tiles.append(np.ones_like(tiles[0]))
-    rows = [np.concatenate(tiles[i : i + 2], axis=1) for i in range(0, len(tiles), 2)]
+    rows = [np.concatenate(tiles[i : i + columns], axis=1) for i in range(0, len(tiles), columns)]
     sheet = np.concatenate(rows[::-1], axis=0)  # Blender stores the bottom row first
     out = bpy.data.images.new("MeshMind_Sheet", width=sheet.shape[1], height=sheet.shape[0])
     out.pixels.foreach_set(sheet.ravel())
@@ -1722,10 +1849,16 @@ def _contact_sheet(paths: list[str], output_path: Path) -> str | None:
 
 def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
     _load_or_reset_blend(params.get("blend_in"))
+    return _render_views(params)
+
+
+def _render_views(params: dict[str, Any]) -> dict[str, Any]:
+    """Render the open scene, as it is posed now."""
     out_dir = Path(params["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     angles = [int(a) for a in params.get("angles_deg", [45, 135, 225, 315])]
     mode = str(params.get("mode", "lit")).lower()
+    label = str(params.get("name") or f"preview_{mode}")
     res_x, res_y = params.get("resolution", [512, 512])
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -1734,6 +1867,9 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
     scene.render.resolution_x = int(res_x)
     scene.render.resolution_y = int(res_y)
     scene.render.image_settings.file_format = "PNG"
+    if params.get("transparent"):
+        scene.render.film_transparent = True
+        scene.render.image_settings.color_mode = "RGBA"
     if hasattr(scene.view_settings, "view_transform"):
         scene.view_settings.view_transform = "Standard" if mode in {"normals", "culling_magenta"} else "AgX"
 
@@ -1742,12 +1878,19 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
     chosen = {o.name for o in _get_asset_meshes(params.get("object_names"))}
     meshes = []
     for obj in _get_mesh_objects():
-        obj.hide_render = obj.name not in chosen or _lod_level(obj.name) != lod or _is_helper(obj.name)
+        covered = HIDDEN_PROP in obj and obj.name not in (params.get("object_names") or [])
+        obj.hide_render = covered or obj.name not in chosen or _lod_level(obj.name) != lod or _is_helper(obj.name)
         if not obj.hide_render:
             meshes.append(obj)
     if not meshes:
         raise ValueError(f"The scene has no mesh to render at LOD{lod}.")
-    target, radius = _scene_bounds(meshes)
+    target, radius = params.get("frame") or _scene_bounds(meshes)
+    if params.get("evaluated"):
+        # Follow the pose, at a distance that does not change from one frame to the next.
+        bpy.context.view_layer.update()
+        graph = bpy.context.evaluated_depsgraph_get()
+        target, _ = _scene_bounds([o.evaluated_get(graph) for o in meshes])
+        radius *= float(params.get("wide", 1.1))
     # The lens covers the longer side: on a wide picture, step back until the object fits in the height.
     shape = max(int(res_x), int(res_y)) / max(1, min(int(res_x), int(res_y)))
     distance = float(params.get("distance", radius * 2.7 * shape))
@@ -1792,7 +1935,7 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
         for angle in angles:
             rad = math.radians(angle)
             cam_obj.location = target + Vector(
-                (math.cos(rad) * distance, math.sin(rad) * distance, distance * 0.55)
+                (math.cos(rad) * distance, math.sin(rad) * distance, distance * float(params.get("elevation", 0.55)))
             )
             direction = target - cam_obj.location
             cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
@@ -1800,7 +1943,7 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
                 around = Vector((math.cos(rad + turn), math.sin(rad + turn), height)) * radius * 2.6
                 light_obj.location = target + around
                 light_obj.rotation_euler = (-around).to_track_quat("-Z", "Y").to_euler()
-            out_path = out_dir / f"preview_{mode}_{angle:03d}.png"
+            out_path = out_dir / f"{label}_{angle:03d}.png"
             scene.render.filepath = str(out_path)
             bpy.ops.render.render(write_still=True)
             rendered.append(str(out_path))
@@ -1808,8 +1951,54 @@ def op_render_preview_views(params: dict[str, Any]) -> dict[str, Any]:
         if override_mat is not None:
             bpy.context.view_layer.material_override = None
             bpy.data.materials.remove(override_mat)
-    sheet = _contact_sheet(rendered, out_dir / f"preview_{mode}_sheet.png")
+        bpy.data.objects.remove(cam_obj)
+        bpy.data.cameras.remove(cam_data)
+        for light_obj, _, _ in studio:
+            bpy.data.lights.remove(light_obj.data)
+    sheet = _contact_sheet(rendered, out_dir / f"{label}_sheet.png") if params.get("sheet", True) else None
     return {"images": rendered, "contact_sheet": sheet, "angles_deg": angles, "mode": mode}
+
+
+def _play_part_clips(objects: list[Any]) -> None:
+    """The exporters write the clip of a rigid part only when a track plays it. The file is not saved after this."""
+    for obj in objects:
+        for action in bpy.data.actions:
+            slot = next((s for s in action.slots if s.target_id_type == "OBJECT" and s.name_display == obj.name), None)
+            if slot is None or obj.type == "ARMATURE" or (obj.animation_data and obj.animation_data.action is action):
+                continue
+            track = (obj.animation_data or obj.animation_data_create()).nla_tracks.new()
+            track.name = action.name
+            strip = track.strips.new(action.name, int(action.frame_range[0]), action)
+            strip.action_slot, strip.extrapolation = slot, "NOTHING"
+
+
+@contextlib.contextmanager
+def _faces_free_in_clips() -> Any:
+    """The FBX exporter writes every blend shape in every clip, even at zero: in the game, a walk would then hold the mouth shut.
+
+    Leaves out the shapes that do not move in the clip."""
+    from io_scene_fbx import export_fbx_bin as exporter  # type: ignore[import-not-found]
+
+    original = exporter.AnimationCurveNodeWrapper
+
+    class OnlyWhatMoves(original):  # type: ignore[misc, valid-type]
+        def __init__(self, elem_key: Any, kind: str, *args: Any, **more: Any) -> None:
+            super().__init__(elem_key, kind, *args, **more)
+            self.still = False
+            self.shape = kind == "SHAPE_KEY"
+
+        def set_keyframes(self, times: Any, values: Any) -> None:
+            self.still = self.shape and not np.any(values)
+            super().set_keyframes(times, values)
+
+        def __bool__(self) -> bool:
+            return not self.still and super().__bool__()
+
+    exporter.AnimationCurveNodeWrapper = OnlyWhatMoves
+    try:
+        yield
+    finally:
+        exporter.AnimationCurveNodeWrapper = original
 
 
 def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
@@ -1819,8 +2008,9 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
     if fmt not in {"glb", "fbx"}:
         raise ValueError(f"Unsupported export format: {fmt}")
     lods = str(params.get("lods", "auto")).lower()
-    if lods not in {"auto", "all", "lod0"}:
-        raise ValueError(f"Unsupported lods: {lods} (use auto, all or lod0)")
+    alone = re.fullmatch(r"lod(\d+)", lods)
+    if lods not in {"auto", "all"} and alone is None:
+        raise ValueError(f"Unsupported lods: {lods} (use auto, all, or one level: lod0, lod1, ...)")
     warnings: list[str] = []
 
     # Collision meshes belong in the file; a high-poly bake source does not.
@@ -1832,7 +2022,12 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
     if not meshes:
         raise ValueError("The scene has no mesh to export.")
     extra = [o for o in meshes if _lod_level(o.name)]
-    if extra and (lods == "lod0" or (lods == "auto" and fmt == "glb")):
+    if alone is not None and int(alone.group(1)):
+        level = int(alone.group(1))
+        meshes = [o for o in extra if _lod_level(o.name) == level]
+        if not meshes:
+            raise ValueError(f"The scene has no LOD{level}.")
+    elif extra and (alone is not None or (lods == "auto" and fmt == "glb")):
         # Core glTF has no LOD switch: viewers and engines would draw every level at once.
         meshes = [o for o in meshes if o not in extra]
         warnings.append(
@@ -1860,6 +2055,11 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
         apply_modifiers = False
         warnings.append("Modifiers were not applied, because that would drop the shape keys.")
 
+    for name in wanted:
+        # Whatever a clip does not move stays at rest, and not where another clip left it.
+        for bone in bpy.data.objects[name].pose.bones if bpy.data.objects[name].type == "ARMATURE" else ():
+            bone.matrix_basis = Matrix.Identity(4)
+    _play_part_clips([bpy.data.objects[n] for n in wanted])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "glb":
         bpy.ops.export_scene.gltf(
@@ -1868,24 +2068,35 @@ def op_asset_export(params: dict[str, Any]) -> dict[str, Any]:
             export_yup=bool(params.get("y_up", True)),
             export_apply=apply_modifiers,
             use_selection=True,
+            # The clips are written from frame 1: a loop would stop for that frame at each turn.
+            export_anim_slide_to_zero=True,
+            export_animations=bool(params.get("clips", True)),
         )
     else:
-        bpy.ops.export_scene.fbx(
-            filepath=str(out_path),
-            use_selection=True,
-            object_types={"EMPTY", "ARMATURE", "MESH", "OTHER"},
-            use_mesh_modifiers=apply_modifiers,
-            apply_scale_options="FBX_SCALE_ALL",
-            axis_forward="-Z",
-            axis_up="Y",
-            path_mode="COPY",
-            embed_textures=True,
-        )
+        with _faces_free_in_clips():
+            bpy.ops.export_scene.fbx(
+                filepath=str(out_path),
+                use_selection=True,
+                object_types={"EMPTY", "ARMATURE", "MESH", "OTHER"},
+                use_mesh_modifiers=apply_modifiers,
+                apply_scale_options="FBX_SCALE_ALL",
+                axis_forward="-Z",
+                axis_up="Y",
+                add_leaf_bones=False,
+                bake_anim=bool(params.get("clips", True)),
+                # Without a skeleton, a clip belongs to its parts, and not to each object of the file.
+                bake_anim_use_all_actions=any(bpy.data.objects[n].type == "ARMATURE" for n in wanted),
+                path_mode="COPY" if params.get("textures", True) else "STRIP",
+                embed_textures=bool(params.get("textures", True)),
+            )
         if any(_material_images(m) for o in meshes for m in o.data.materials):
             warnings.append(
                 "FBX carries base color and normal only: deliver the _ORM texture file with it."
             )
-    sources = {json.dumps(x, sort_keys=True) for o in meshes for x in _get_sources(o)}
+    written = [bpy.data.objects[n] for n in wanted]
+    rigs = [o for o in written if o.type == "ARMATURE"]
+    clips = [] if not params.get("clips", True) else [a for a in bpy.data.actions if rigs or any(s.name_display == o.name for s in a.slots for o in written)]
+    sources = {json.dumps(x, sort_keys=True) for item in [*meshes, *rigs, *clips] for x in _get_sources(item)}
     return {
         "exported_path": str(out_path),
         "format": fmt,

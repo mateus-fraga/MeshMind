@@ -1,6 +1,6 @@
 # Characters
 
-Check the rig in Blender first, with `meshmind-rig-check`.
+Check the exported GLB first, with `meshmind:rig_inspect` and `humanoid: true`. If something bends badly, `meshmind-rig-check`.
 
 - **Humanoid**, for sharing animations between characters: at least 15 mapped bones. Open Configure and confirm the T-pose and every required bone in green.
 - **Generic**, for creatures and machines: set the Root Node by hand.

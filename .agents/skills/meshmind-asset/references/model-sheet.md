@@ -8,9 +8,9 @@ These subjects, whenever the request does not answer them. **Never fill them wit
 
 | Subject | What has to be known | Suggest |
 | :-- | :-- | :-- |
-| **Use** | Engine, kind of game, and how close the camera gets: in the hand, across the room, far away | What the request hints at |
+| **Use** | Engine, kind of game, and the nearest and farthest the camera gets, in words or meters: in the hand, across the room, far away. They decide the texture and the LODs | What the request hints at |
 | **Look** | Realistic or stylized, new or worn, real size or what it has to fit | A picture of reference, if the user has one |
-| **Picture**, when one is sent | Whose it is and its license, and whether it is the model to copy or only an idea | "Did you make it?" A picture from the web without a license leaves the asset out of commercial use |
+| **Picture**, when one is sent | Whose it is and its license, and whether it is the model to copy or only an idea, and which sides it shows: several sides make one model | "Did you make it?" A picture from the web without a license leaves the asset out of commercial use |
 | **Texture** | Each material by name, and where its texture comes from: files of the user, a CC0 set to be found, a procedural one, or flat color | Two or three options per material, in words: "old gray-brown boards" or "clean dark oak" |
 | **Separation** | Which parts move, come off or are changed in the game, how (turns, slides, comes off), and whether somebody else will animate | The usual parts of the object: the lid of a chest, the drawer of a table |
 
@@ -41,6 +41,8 @@ The rest has a default. Put it in the sheet, where the user can see and change i
 
 These are copies of the profile, for planning. `meshmind:profile_get` has the values in force.
 
+For `character` and `boss` the triangles are only a suggestion: talk with the user about camera, number on screen and machine, write the agreed number in the sheet and pass it in `tris_max`. For any other category, the user may also agree on another limit.
+
 Below the minimum is a warning, not an error: a table made of five boxes does not need 1,000 triangles. Spend triangles on the silhouette and on rounded edges, never on flat faces.
 
 ## The sheet
@@ -64,7 +66,7 @@ Below the minimum is a warning, not an error: a table made of five boxes does no
 
 | | |
 | :-- | :-- |
-| **Onde vai ser usado** | Unity 6 (URP), RPG em primeira pessoa. O jogador abre de perto |
+| **Onde vai ser usado** | Unity 6 (URP), RPG em primeira pessoa. O jogador abre de perto, e vê de até 15 m |
 | **Aparência** | Realista, gasto pelo tempo |
 | **Tamanho** | 0,90 x 0,55 x 0,60 m |
 | **Categoria e limite** | `prop_medium`, até 6.000 triângulos no LOD0 |

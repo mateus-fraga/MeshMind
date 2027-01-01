@@ -1,4 +1,5 @@
 [
+  {"query": "tenho essa imagem com a frente e as costas do meu lobo, transforma em um modelo 3D só", "skill": "meshmind-shape", "holdout": false},
   {"query": "faz um baú de madeira pro meu rpg", "skill": "meshmind-asset", "holdout": false},
   {"query": "Crie uma mesa de centro com uma gaveta que abre, para um jogo de terror em primeira pessoa", "skill": "meshmind-asset", "holdout": false},
   {"query": "I need a sci-fi crate for my Unity game, around 1 m tall", "skill": "meshmind-asset", "holdout": false},
@@ -12,6 +13,8 @@
   {"query": "gera os LODs do SM_Carro.blend e exporta em fbx", "skill": "meshmind-finish", "holdout": true},
   {"query": "o quality gate reprovou meu asset com GEO_NGONS e UV_COLLAPSED, resolve", "skill": "meshmind-finish", "holdout": false},
   {"query": "bake the normal map from the high poly to the low poly in sword.blend", "skill": "meshmind-finish", "holdout": false},
+  {"query": "a que distância eu troco o LOD do SM_Carro sem o jogador perceber?", "skill": "meshmind-finish", "holdout": false},
+  {"query": "monta a pasta de entrega do meu modelo pronto com um documento pra outra pessoa importar na Unreal", "skill": "meshmind-finish", "holdout": true},
   {"query": "a mesa ficou toda brilhante quando importei na URP", "skill": "meshmind-unity", "holdout": false},
   {"query": "o modelo chegou deitado na Unity, girado 90 graus", "skill": "meshmind-unity", "holdout": false},
   {"query": "como transformo a textura ORM em Mask Map pra HDRP?", "skill": "meshmind-unity", "holdout": false},
@@ -26,5 +29,14 @@
   {"query": "desenha um sprite 2D de um baú em pixel art", "skill": null, "holdout": true},
   {"query": "transforma essa foto de uma gárgula em modelo 3D pro meu jogo", "skill": "meshmind-asset", "holdout": false},
   {"query": "essa imagem tem 6 props em grade, separa e gera só a malha bruta de cada um pra eu olhar", "skill": "meshmind-shape", "holdout": false},
-  {"query": "gera uma imagem de um castelo pra capa do meu jogo", "skill": null, "holdout": false}
+  {"query": "gera uma imagem de um castelo pra capa do meu jogo", "skill": null, "holdout": false},
+  {"query": "quero fazer uma raposa antropomórfica pro meu jogo, com roupa que dá pra trocar", "skill": "meshmind-character", "holdout": false},
+  {"query": "quantos triângulos eu gasto num lobo vestido se aparecem uns 5 na tela?", "skill": "meshmind-character", "holdout": false},
+  {"query": "how do I make the fur on my bear character without killing the fps", "skill": "meshmind-character", "holdout": true},
+  {"query": "meu lobo tá com a boca fechada, faz ele abrir a boca, falar e piscar", "skill": "meshmind-character", "holdout": false},
+  {"query": "preciso de quantos ossos na cauda e nas orelhas pra elas balançarem?", "skill": "meshmind-character", "holdout": false},
+  {"query": "como separo a malha do carro pra roda girar e a porta abrir? e uma corrente, precisa de osso?", "skill": "meshmind-character", "holdout": false},
+  {"query": "que textura de jeans e tricô eu uso na roupa do personagem e como faço a costura aparecer", "skill": "meshmind-character", "holdout": true},
+  {"query": "escreve a história e a personalidade do meu personagem raposa", "skill": null, "holdout": false},
+  {"query": "programa em C# a cauda balançando com spring bone", "skill": null, "holdout": true}
 ]

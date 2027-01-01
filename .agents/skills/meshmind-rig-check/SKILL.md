@@ -1,13 +1,15 @@
 ---
 name: meshmind-rig-check
-description: Guides a manual audit of a game character rig in Blender 5.x and reports each problem with its bone, vertex group or action, covering unapplied transforms, deform bone hierarchy, bone roll, left and right symmetry, unweighted vertices, more than 4 influences, broken constraints and drivers, IK flips, slotted actions and shape keys. Use when the user asks to check, review or debug an armature, rig, skinning or weight painting, says that a mesh deforms badly, that a knee or elbow flips, that vertices stay behind or that an animation breaks after export, or before exporting a rigged character to an engine. Not for static props (meshmind-finish), mapping the Humanoid Avatar inside Unity (meshmind-unity), animating a character, or generating a rig automatically from a mesh.
+description: Guides a manual audit of a game character rig in Blender 5.x and reports each problem with its bone, vertex group or action, covering unapplied transforms, deform bone hierarchy, bone roll, left and right symmetry, unweighted vertices, more than 4 influences, broken constraints and drivers, IK flips, slotted actions and shape keys. Use when the user asks to check, review or debug an armature, rig, skinning or weight painting, says that a mesh deforms badly, that a knee or elbow flips, that vertices stay behind or that an animation breaks after export, or before exporting a rigged character to an engine. Not for static props (meshmind-finish), mapping the Humanoid Avatar inside Unity (meshmind-unity), planning the bones, clothes or clips of a new character (meshmind-character), or generating a rig automatically from a mesh.
 ---
 
 # Checking a game rig in Blender
 
 Goal: a list of what is wrong, where, and how to fix it. Answer in the language of the user.
 
-This is a **manual** audit. The MeshMind tools show transforms and names (`meshmind:scene_inspect`) but do not read bones, weights or constraints. For those, the user looks in Blender with the steps in `references/checks.md`, or allows `meshmind:blender_exec_python`, which is off by default. Never report as checked something that nobody looked at.
+**Numbers first.** `meshmind:rig_inspect` on an exported GLB finds vertices without weight, sums, more than 4 bones per vertex, roots, bones without a pair, scale, and loops that do not close. No GLB? Export one to a work folder.
+
+The rest is a **manual** audit: constraints, drivers, roll, IK and how the mesh bends. For those, the user looks in Blender with the steps in `references/checks.md`, or allows `meshmind:blender_exec_python`, which is off by default. Never report as checked something that nobody looked at.
 
 ## Steps
 

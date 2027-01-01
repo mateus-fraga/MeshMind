@@ -185,7 +185,7 @@ class TestStateFile(InstallerCase):
             },
         }))
         self.run_it()
-        self.assertEqual(sorted(p.name for p in (self.dir / ".claude/rules").iterdir()), ["3d-assets.md"])
+        self.assertEqual(sorted(p.name for p in (self.dir / ".claude/rules").iterdir()), ["3d-assets.md", "characters.md"])
         self.assertFalse(edited.exists())
         self.assertEqual(len(self.previous()), 1)
 

@@ -45,6 +45,7 @@ class TestHooks(unittest.TestCase):
         self.assertEqual(self.decision("Edit", file_path="SM_X.glb.provenance.json"), "ask")
         self.assertEqual(self.decision("Bash", command="cd x && blender -b f.blend --python fix.py"), "ask")
         self.assertEqual(self.decision("Bash", command='"/opt/b 5/blender" --enable-autoexec f.blend'), "ask")
+        self.assertEqual(self.decision("Bash", command="timeout 9 blender -b -P x.py"), "ask")
         self.assertEqual(self.decision("Bash", command="A=1 xvfb-run -a blender -b -P x.py"), "ask")
         harmless = (
             "blender --version", "grep blender --python notes.md", "ls", "echo 'unclosed",
@@ -55,6 +56,22 @@ class TestHooks(unittest.TestCase):
             self.assertIsNone(self.decision("Bash", command=command), command)
         self.assertIsNone(self.decision("Write", file_path="table.sculta"))
         self.assertIsNone(self.decision(MCP + "scene_inspect"))
+
+    def test_a_model_outside_the_line_asks(self) -> None:
+        for command in ("python scripts/inference_partcrafter.py --image x", "cd U && uv run python -m kimodo.scripts.generate 'walk'",
+                        ".venv/bin/python /opt/TRELLIS.2/app.py", "ollama run llama3", "kimodo_gen 'a man walks'", "rembg i a.png b.png",
+                        "bash launch/inference/generate_skeleton.sh --input a.glb", "conda run -n k kimodo_gen x",
+                        "timeout 60 python kimodo.py", "bash -c 'python run_kimodo.py'"):
+            self.assertEqual(self.decision("Bash", command=command), "deny", command)
+        for command in ("python -m meshmind gpu run --name Kimodo -- kimodo_gen x", "pip install unirig", "ollama list",
+                        "python -m pip install kimodo", "git clone https://github.com/VAST-AI-Research/UniRig",
+                        "python report.py --title kimodo", "python inference.py --help",
+                        "python -m pytest tests/test_trellis.py", "bash install.sh", "timeout 5 ls"):
+            self.assertIsNone(self.decision("Bash", command=command), command)
+
+    def test_waiting_for_the_card_is_not_a_result(self) -> None:
+        note = self.track("neural_generate_asset", {}, {"ok": False, "state": "waiting"})["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("same arguments", note)
 
     def test_exported_asset_without_gate_comes_back_once(self) -> None:
         (self.dir / "a.glb").write_bytes(b"x")
@@ -79,6 +96,41 @@ class TestHooks(unittest.TestCase):
         export()
         gate(False, ["GEO_NGONS"])
         self.assertIn("GEO_NGONS", self.hook("finish")["reason"])
+
+    def test_raising_the_agreed_triangles_asks(self) -> None:
+        gate = lambda **a: self.track("asset_validate", {"glb_path": "a.glb", **a}, {"passed": False, "issues": []})  # noqa: E731
+        again = lambda **a: self.decision(MCP + "asset_validate", glb_path="a.glb", **a)  # noqa: E731
+        self.assertIsNone(again(tris_max=9000))
+        gate(tris_max=9000, part_limits={"SK_Head": 3000})
+        self.assertIsNone(again(tris_max=9000, part_limits={"SK_Head": 2000, "SK_Tail": 500}))
+        self.assertEqual(again(tris_max=12000), "ask")
+        self.assertEqual(again(part_limits={"SK_Head": 3500}), "ask")
+        self.assertEqual(again(), "deny")  # leaving the limit out is another way to raise it
+        self.assertIsNone(self.decision(MCP + "asset_validate", glb_path="other.glb", tris_max=12000))
+        self.assertEqual(self.hook("finish"), {})
+
+    def test_suggested_budget_becomes_a_question(self) -> None:
+        metrics = {"budget_source": "suggested by the profile", "budget_tris_max": 30000, "total_tris": 41000}
+        answer = self.track("asset_validate", {"glb_path": "a.glb"}, {"passed": True, "issues": [], "metrics": metrics})
+        self.assertIn("41000", answer["hookSpecificOutput"]["additionalContext"])
+
+    def test_bad_skeleton_comes_back(self) -> None:
+        (self.dir / "a.glb").write_bytes(b"x")
+        bad = {"passed": False, "issues": [{"code": "RIG_WEIGHT_MISSING", "severity": "error"}], "not_checked": ["poses"]}
+        self.assertIn("poses", self.track("rig_inspect", {"path": "a.glb"}, bad)["hookSpecificOutput"]["additionalContext"])
+        self.track("rig_inspect", {"path": "a.glb"}, {"passed": True})
+        self.assertEqual(self.hook("finish"), {})
+        self.track("rig_inspect", {"path": "a.glb"}, bad)
+        self.assertIn("RIG_WEIGHT_MISSING", self.hook("finish")["reason"])
+        # A good skeleton does not stand in for the gate.
+        self.track("asset_export", {}, {"exported_path": "a.glb"})
+        self.track("rig_inspect", {"path": "a.glb"}, {"passed": True})
+        self.assertIn("never validated", self.hook("finish")["reason"])
+
+    def test_fbx_of_a_character_needs_a_glb_to_check(self) -> None:
+        note = lambda f: self.track("asset_export", {}, {"exported_path": f})["hookSpecificOutput"]["additionalContext"]  # noqa: E731
+        self.assertIn("rig_inspect", note("d/SK_Fox.fbx"))
+        self.assertNotIn("rig_inspect", note("d/SM_Door.fbx"))
 
     def test_paths_follow_the_server_not_the_shell(self) -> None:
         (self.dir / "sub").mkdir()

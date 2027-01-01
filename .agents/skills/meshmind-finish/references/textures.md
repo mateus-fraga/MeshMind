@@ -41,6 +41,9 @@ Read in December 2026. Terms change: for a site outside the first two rows, open
 | `metal` | Hammered metal. Without `color`, dark iron; `#b08a3e` with `wear: 0.1` is brass, `#8f9499` is steel |
 | `stone` | Rough rock with cracks and, with more `wear`, lichen. No blocks: model the joints |
 | `fabric` | Plain weave, like burlap or linen |
+| Clothes, realistic | `denim`, `knit`, `leather`, `velvet`, `brocade` |
+| Clothes, cartoon | `toon_cloth`, `toon_knit`, `toon_leather` |
+| Clothes, wild | `galaxy` and `magma`, which glow, `op_art`, `holo_scales`, `patchwork` |
 
 - **Not installed?** The error brings the command. Say what it is and its size, and run it only after the user agrees.
 - `color` is the mean color of the result. Agree on it with the user, in words and in hex.

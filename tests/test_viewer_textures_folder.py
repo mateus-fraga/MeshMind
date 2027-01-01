@@ -213,7 +213,8 @@ class TestRecipes(unittest.TestCase):
         self.assertEqual(set(RECIPES), set(TILE_SIZE_M))
         for name in RECIPES:
             steps = build_steps(name, (120, 80, 40), 1.0, 3)
-            self.assertNotEqual(steps, build_steps(name, (120, 80, 40), 1.0, 4))
+            if name not in {"op_art", "holo_scales"}:  # drawings with nothing left to chance
+                self.assertNotEqual(steps, build_steps(name, (120, 80, 40), 1.0, 4))
             outputs = {s["params"]["to"] for s in steps if s["id"] == "graph.connect" and "toPort" not in s["params"]}
             self.assertLessEqual({2, 4, 6}, outputs, name)
 

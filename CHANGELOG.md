@@ -1,5 +1,97 @@
 # Changelog
 
+## 0.5.0
+
+Personagens, criaturas e partes que se movem: skill, ferramentas e conferência.
+
+**Skill nova: `meshmind-character`**
+
+- Guia personagens e criaturas de **qualquer animal, estilo e engine**. Animal, estilo e engine são perguntas da ficha, nunca um padrão.
+- Referências por assunto: corpo e regiões, polígonos, esqueleto e pesos, roupas que trocam, tecido, pelo, animações, modelos de IA, partes que se movem, engines, fontes e licenças. Há uma ficha preenchida como exemplo.
+- Cada afirmação diz se vem de uma fonte, de medição nossa, de costume da área, se é proposta ou se ninguém testou.
+- Só entra o que permite uso particular e comercial.
+
+**Ferramentas novas, sem IA**
+
+- **Esqueleto:** `rig_landmarks` mostra as juntas dentro do corpo, e `rig_create` faz o esqueleto e os pesos. O focinho fica preso à cabeça, e não ao pescoço. Há modelos para bípede, quatro patas e ave, e cadeias de ossos para cauda, orelhas, dedos, asas ou uma cobra. `rig_rename_bones` acerta os nomes de um esqueleto de fora.
+- **Poses:** `rig_pose_test` dobra o personagem, mede rasgos, perda de volume e roupa atravessada, e mostra uma folha de imagens.
+- **Roupa:** `garment_from_body`, com barras e punhos retos, `rig_transfer_weights` e `body_hide_covered`, que separa a pele escondida sem abrir a borda, nem nos LODs.
+- **Pelo:** `fur_tufts` faz tufos que seguem o corpo, com o material, a cor e a luz da pele embaixo de cada um, e LODs próprios. `near` limita o pelo a uma parte, como as bochechas.
+- **Animação:** `clip_import` passa um BVH, GLB ou FBX de outro esqueleto, com cauda e orelhas acompanhando, e acha sozinho o ciclo de passos dentro de uma caminhada ou corrida longa. `clip_create` escreve uma a partir de poses. `clip_preview` mostra os quadros.
+- **Objetos:** `part_set_joint` põe o pivô de portas, gavetas e rodas, com eixo, limites e animação.
+
+**Texturas de roupa com o ArtCraft, sem IA**
+
+- `texture_create` ganhou 13 tecidos, em três estilos: realista (jeans, tricô, couro, veludo, brocado), cartunesco (pano, tricô, couro) e maluco (galáxia, ilusão de ótica, escamas de arco-íris, magma, retalhos). Todos aceitam outra cor.
+- Repetem sem emenda, e os LODs da malha usam a mesma textura. A referência diz a que distância cada detalhe some.
+- Galáxia e magma trazem também o mapa de brilho, que por enquanto se liga à mão na engine.
+
+**Modelos de IA para esqueleto e movimento**
+
+- `neural_rig_mesh` (UniRig) e `neural_make_motion` (Kimodo), opcionais. Os modelos do Kimodo sem uso comercial são recusados. [docs/character.md](docs/character.md) mostra como ligar.
+- Nenhum dos geradores da Fase 2 cria esqueleto. A skill lista os outros modelos abertos e por que ficaram de fora.
+- O Kimodo não abre com pouca memória livre no computador, para não travá-lo.
+
+**Várias imagens, um modelo**
+
+- Frente, costas e lados do mesmo personagem entram juntos em `neural_generate_asset`, com `views`, e saem como **um** modelo. Antes, uma folha com duas vistas virava dois personagens.
+- `neural_split_views` corta a folha em uma imagem por lado, na mesma escala, mesmo quando as mãos se encostam. Nesse caso, avisa.
+- Uma imagem com mais de uma figura é recusada antes de usar a placa de vídeo. Um gerador que só lê uma imagem recusa os outros lados, em vez de ignorá-los.
+- Funciona com o trellis.cpp (MIT, sem partes não comerciais) e com o Pixal3D. [docs/neural.md](docs/neural.md) mostra como ligar.
+- A skill pede braços abertos e mãos longe do corpo: o que se encosta na imagem nasce colado na malha.
+
+**Do rascunho de IA ao personagem**
+
+- `mesh_generate_lods` avisa quando um LOD para antes do pedido, o que acontece com malhas rasgadas. Antes, ficava em silêncio.
+- `mesh_rebuild` conserta o rascunho de um personagem, sem IA: fecha buracos, separa o que só se encosta (mão e coxa, cauda e perna) usando os pontos do esqueleto, tira o pelo grudado e reduz. Mãos, pés e rosto ficam.
+- `rig_create` sabe de qual parte é cada ponto de um corpo refeito: a mão ao lado da coxa não puxa a pele dela.
+- A skill traz o caminho medido em um lobo gerado por IA, da imagem ao personagem que se move.
+
+**Rosto que fala e pisca**
+
+- `face_landmarks` e `face_create` abrem uma boca fechada na linha dos lábios, com interior, gengiva, dentes em cima e embaixo e língua, e criam pálpebras escondidas sob a pele. Serve para focinho e para rosto humano.
+- **Nada é cortado antes de o usuário ver a linha em uma imagem e concordar.** A linha pode seguir lábios curvos.
+- Ossos da mandíbula, língua, olhos e pálpebras, e as mesmas expressões como formas: 4 bocas ou as 15 de fala, piscar, sorriso, triste, medo, rosnado e sobrancelhas.
+- Os dentes seguem a ordem real: fechada, a presa de baixo fica na frente da de cima. A referência `face.md` traz as fontes, e diz o que não foi encontrado.
+- As expressões chegam no GLB, no FBX e em todos os LODs. O FBX não grava mais, dentro de cada animação, as que não se movem: uma caminhada seguraria a boca fechada no jogo.
+
+**Esqueleto fora do corpo agora para**
+
+- `rig_create` e `mesh_rebuild` param, sem fazer nada, quando um ponto está fora do corpo, e dizem qual e por quantos centímetros. Antes, só avisavam. `rig_landmarks` marca esses pontos em rosa.
+
+**LOD pela câmera do jogo**
+
+- A ficha pergunta a distância mais perto, a comum e a mais longe, o campo de visão e a tela.
+- `lod_compare` compara os níveis no tamanho em que aparecem na tela e diz onde cada um entra sem ser notado, com os valores da Unity e da Unreal. Avisa quando um nível aparece demais, economiza pouco ou nunca seria usado.
+
+**Entrega com documento**
+
+- `asset_handoff` escreve uma pasta para outra skill, programa ou pessoa importar: FBX para a Unity (todos os níveis em um arquivo) e para a Unreal (um arquivo por nível), GLB, texturas, Mask Map e um documento que se explica sozinho, em `.md` e `.json`, em português ou inglês.
+- `asset_export` aceita um nível só (`lods: "lod1"`) e pode deixar as animações de fora (`clips: false`).
+
+**Limite de polígonos combinado, não imposto**
+
+- Em `character` e `boss`, o número do perfil virou sugestão: passar dele gera aviso, não erro.
+- `asset_validate` recebe `tris_max` e `part_limits`, com o que foi combinado com o usuário. O relatório traz os triângulos por peça.
+
+**`rig_inspect`**
+
+- Lê um GLB sem o Blender: vértices sem peso, soma dos pesos, mais de 4 ossos por vértice, raízes, pares esquerdo e direito, escala, nomes de um Humanoid, clipes em loop que não fecham e peças que se movem. O `asset_validate` também roda essa conferência.
+- `not_checked` diz o que o arquivo não prova, como a deformação nas poses.
+- Os LODs de uma malha com esqueleto saem com no máximo 4 ossos por vértice. Antes, chegavam a 7.
+
+**Um modelo de IA por vez na placa de vídeo**
+
+- Antes de abrir um modelo, `neural_generate_asset` confere se outro agente ou outra conversa já abriu um e **espera ele terminar**. A vez é liberada quando o modelo termina, inclusive se ele travar.
+- Reconhece também modelos abertos por você, como no Ollama ou no ComfyUI. Espera, e pede que você feche se estiver parado.
+- `gpu_status` mostra quem usa a placa, e `meshmind gpu run` põe na mesma fila os modelos sem ferramenta no MeshMind, como o Kimodo e o UniRig.
+
+**Rules e hooks**
+
+- Rule `characters.md`.
+- Um modelo de IA conhecido, aberto pelo terminal fora da fila, é bloqueado, e o agente recebe o comando certo.
+- Os hooks perguntam antes de aumentar um limite combinado, cobram um esqueleto reprovado e lembram que o do FBX precisa ser conferido em um GLB.
+
 ## 0.4.1
 
 Correções da Fase 2, encontradas rodando cada ferramenta com casos reais e lendo o código dos geradores.

@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import math
 import re
+import struct
 from pathlib import Path
 from typing import Any
 
 from meshmind.geometry_qa import COLLISION_PREFIXES, evaluate_advanced_geometry_issues
 from meshmind.gltf_check import GltfFormatError, inspect_glb
 from meshmind.profiles import Profile, load_profile
+from meshmind.rig_check import inspect_rig
 from meshmind.schemas import QualityReport, ValidationIssue
 
 BLENDER_NUMERIC_SUFFIX_RE = re.compile(r"\.\d{3}$")
 LOD_SUFFIX_RE = re.compile(r"_LOD(\d+)$")
 HIGH_POLY_RE = re.compile(r"_(high|hp)$", re.IGNORECASE)
 UV_TOLERANCE = 0.001
+# How many triangles a character has is a choice of the game. The profile only suggests.
+OPEN_BUDGETS = {"character", "boss"}
 
 
 def validate_name(name: str, profile: Profile, *, kind: str = "static_mesh") -> list[ValidationIssue]:
@@ -80,6 +84,8 @@ def _validate_uv_bounds(obj: dict[str, Any], profile: Profile) -> list[Validatio
     low, high = obj.get("uv_min"), obj.get("uv_max")
     if low is None or high is None:
         return []
+    if obj.get("open_surface") == "fur":
+        return []  # each tuft takes one color of the skin, and may repeat it
     if obj.get("uv_area", 1.0) <= 1e-9:
         return [
             ValidationIssue(
@@ -149,7 +155,8 @@ def _validate_textures(obj: dict[str, Any], allowed: tuple[int, ...]) -> list[Va
                 ),
             )
         )
-    sizes = {max(i["size"]) for images in images_by_material.values() for i in images}
+    # The inside of a mouth made by face_create reads four flat colors from a tiny picture.
+    sizes = {max(i["size"]) for images in images_by_material.values() for i in images if "_Mouth_BC" not in i["name"]}
     wrong = sorted(s for s in sizes if s not in allowed)
     if wrong:
         issues.append(
@@ -187,6 +194,8 @@ def validate_scene_report(
     max_hausdorff_m: float = 0.02,
     pre_material_hash: dict[str, str] | None = None,
     strict_warnings: bool = False,
+    tris_max: int | None = None,
+    part_limits: dict[str, int] | None = None,
 ) -> QualityReport:
     """Validate Blender `scene_inspect` data (plus optional GLB file) against a profile."""
     active_profile = profile or load_profile("games_pc")
@@ -227,7 +236,8 @@ def validate_scene_report(
 
         lod_match = LOD_SUFFIX_RE.search(name)
         lod = int(lod_match.group(1)) if lod_match else 0
-        lod_tris[lod] = lod_tris.get(lod, 0) + int(obj.get("triangles", 0))
+        if not obj.get("hidden_by_clothes"):  # the skin under the outfit is off in the game
+            lod_tris[lod] = lod_tris.get(lod, 0) + int(obj.get("triangles", 0))
         for mat_name in obj.get("materials", []):
             if str(mat_name) not in unique_materials:
                 unique_materials.add(str(mat_name))
@@ -331,15 +341,20 @@ def validate_scene_report(
 
     # Only one level is drawn at a time, so the budget applies to LOD0, not to the sum.
     total_tris = lod_tris.get(0, 0)
-    if total_tris > budget.tris_max:
+    limit = budget.tris_max if tris_max is None else tris_max
+    suggested = tris_max is None and category in OPEN_BUDGETS
+    if total_tris > limit:
         issues.append(
             ValidationIssue(
                 code="BUDGET_TRIS_EXCEEDED",
                 layer="budget",
-                severity="error",
+                severity="warning" if suggested else "error",
                 message=(
-                    f"Total triangles ({total_tris}) exceed '{category}' budget "
-                    f"(max {budget.tris_max})."
+                    f"Total triangles ({total_tris}) are above the {limit} suggested for '{category}'. "
+                    "Agree on a limit with the user and pass it in tris_max."
+                    if suggested
+                    else f"Total triangles ({total_tris}) exceed the "
+                    + (f"'{category}' budget (max {limit})." if tris_max is None else f"limit agreed for this asset ({limit}).")
                 ),
             )
         )
@@ -356,12 +371,20 @@ def validate_scene_report(
             )
         )
 
+    counted = {LOD_SUFFIX_RE.sub("", str(o["name"])): int(o.get("triangles", 0)) for o in meshes if not re.search(r"_LOD[1-9]\d*$", str(o["name"]))}
+    for part, most in (part_limits or {}).items():
+        if part not in counted:
+            issues.append(ValidationIssue(code="PART_MISSING", layer="budget", severity="error", object_name=part, message=f"Part '{part}' has a limit, but is not in the scene."))
+        elif counted[part] > most:
+            issues.append(ValidationIssue(code="PART_TRIS_EXCEEDED", layer="budget", severity="warning", object_name=part, message=f"Part '{part}' has {counted[part]} triangles, above the {most} agreed for it."))
+
     if len(unique_materials) > budget.max_materials:
         issues.append(
             ValidationIssue(
                 code="BUDGET_MATERIALS_EXCEEDED",
                 layer="pbr",
-                severity="error",
+                # Each piece of an outfit has its own.
+                severity="warning" if category in OPEN_BUDGETS else "error",
                 message=(
                     f"Material count ({len(unique_materials)}) exceeds '{category}' budget "
                     f"(max {budget.max_materials})."
@@ -376,7 +399,9 @@ def validate_scene_report(
         "collision_mesh_count": len(colliders),
         "material_count": len(unique_materials),
         "budget_tris_min": budget.tris_min,
-        "budget_tris_max": budget.tris_max,
+        "budget_tris_max": limit,
+        "budget_source": "suggested by the profile" if suggested else "profile" if tris_max is None else "agreed",
+        "triangles_by_part": counted,
         "budget_max_materials": budget.max_materials,
     }
 
@@ -387,6 +412,11 @@ def validate_scene_report(
             if not glb.validator_available:
                 checks_not_run.append("gltf_validator")
             issues.extend(_compare_with_file(meshes, glb.triangles_by_node))
+            rig = inspect_rig(Path(glb_path))
+            if rig["has_skeleton"] or rig["clips"]:
+                issues.extend(ValidationIssue(**i) for i in rig["issues"])
+                metrics["rig"] = {k: rig[k] for k in ("bones", "skinned_meshes", "moving_parts", "clips")}
+                checks_not_run.extend(rig["not_checked"])
             has_images = any(imgs for o in meshes for imgs in (o.get("material_images") or {}).values())
             if has_images and glb.image_count == 0:
                 issues.append(
@@ -415,7 +445,7 @@ def validate_scene_report(
                         message=f"GLB requires extensions: {', '.join(glb.extensions_required)}.",
                     )
                 )
-        except (OSError, GltfFormatError) as exc:
+        except (OSError, GltfFormatError, ValueError, LookupError, TypeError, struct.error) as exc:
             issues.append(
                 ValidationIssue(
                     code="GLTF_INVALID",
@@ -426,6 +456,8 @@ def validate_scene_report(
             )
     else:
         checks_not_run.append("glb_file")
+        if any(o.get("type") == "ARMATURE" for o in scene_data.get("objects", [])):
+            checks_not_run.append("rig")
 
     if mesh_path is not None or glb_path is not None:
         target_mesh = Path(mesh_path) if mesh_path is not None else Path(glb_path)  # type: ignore[arg-type]
